@@ -5,6 +5,7 @@ import { appendFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { startYtdlpAutoupdate } from "./ytdlp-autoupdate.mjs";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const runDir = path.join(root, ".run");
@@ -180,6 +181,20 @@ try {
   await waitForHttp(port);
   writeFileSync(path.join(runDir, "octava.port"), port, "utf8");
   bootLog(`listen http://127.0.0.1:${port}/`);
+  startYtdlpAutoupdate({
+    root,
+    log: (message) => {
+      const text = message.startsWith("[yt-dlp-autoupdate]")
+        ? message
+        : `[yt-dlp-autoupdate] ${message}`;
+      bootLog(text);
+      try {
+        process.stdout.write(`${new Date().toISOString()} ${text}\n`);
+      } catch {
+        /* ignore */
+      }
+    },
+  });
 } catch (err) {
   bootLog(`fatal ${err && err.stack ? err.stack : err}`);
   process.exit(1);

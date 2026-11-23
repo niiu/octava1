@@ -9,3 +9,8 @@ data/
 .vercel/
 .output/
 
+
+# yt-dlp auto-update leftovers (current zipapp itself stays tracked)
+bin/yt-dlp.prev
+bin/yt-dlp.*.tmp
+bin/yt-dlp.bak-*
