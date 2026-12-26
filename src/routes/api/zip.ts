@@ -2,19 +2,10 @@ import { createFileRoute } from "@tanstack/react-router";
 import { getZipPack, startZipPack, streamJobsZip, streamPackedZip } from "@/lib/jobs.server";
 import { safeFilename } from "@/lib/media";
 import { instanceFromRequest } from "@/lib/instance.server";
+import { parseZipJobIds } from "@/lib/job-limits";
 
 function parseIds(raw: unknown): string[] {
-  if (Array.isArray(raw)) {
-    return raw.map((id) => String(id).trim()).filter(Boolean).slice(0, 40);
-  }
-  if (typeof raw === "string") {
-    return raw
-      .split(",")
-      .map((id) => id.trim())
-      .filter(Boolean)
-      .slice(0, 40);
-  }
-  return [];
+  return parseZipJobIds(raw);
 }
 
 export const Route = createFileRoute("/api/zip")({

@@ -14,6 +14,7 @@ import { dumpLogText, getDownloadProgress, setLogOwner } from "./yt-log.server";
 import { pythonBin } from "./python.server";
 import { withRuntimePath } from "./runtime-path";
 import { ANON_INSTANCE, runWithInstance } from "./instance.server";
+import { jobLimitsFromEnv, selectJobsToEvict } from "./job-limits";
 
 type JobInternal = DownloadJob & {
   filePath?: string;
@@ -26,6 +27,7 @@ type JobsRt = {
   cookiesByJob: Map<string, string | undefined>;
   controllers: Map<string, AbortController>;
   loaded: boolean;
+  loading: Promise<void> | null;
   persistTimer: ReturnType<typeof setTimeout> | null;
   jobsDir: string;
   pumping: boolean;
@@ -39,6 +41,7 @@ function rt(): JobsRt {
       cookiesByJob: new Map(),
       controllers: new Map(),
       loaded: false,
+      loading: null,
       persistTimer: null,
       jobsDir: "",
       pumping: false,
@@ -47,8 +50,6 @@ function rt(): JobsRt {
   return g.__octavaJobsRt;
 }
 
-const MAX_JOBS = 240;
-const MAX_JOBS_PER_INSTANCE = 48;
 const jobs = rt().jobs;
 const cookiesByJob = rt().cookiesByJob;
 const controllers = rt().controllers;
@@ -88,8 +89,19 @@ function indexPath(): string {
 }
 
 async function ensureLoaded(): Promise<void> {
-  if (rt().loaded) return;
-  rt().loaded = true;
+  const state = rt();
+  if (state.loaded) return;
+  // Callers must wait for the index read. Setting `loaded` first let a
+  // concurrent poll see an empty map and answer "Нет такого задания".
+  if (!state.loading) {
+    state.loading = loadIndex().then(() => {
+      state.loaded = true;
+    });
+  }
+  await state.loading;
+}
+
+async function loadIndex(): Promise<void> {
   rt().jobsDir = resolveDir();
   try {
     const raw = await readFile(indexPath(), "utf8");
@@ -168,39 +180,12 @@ function findReusable(
 }
 
 async function prune(): Promise<void> {
-  const idleOf = (list: JobInternal[]) =>
-    list
-      .filter((j) => j.status === "done" || j.status === "error" || j.status === "cancelled")
-      .sort((a, b) => a.updatedAt - b.updatedAt);
-
-  const grouped = new Map<string, JobInternal[]>();
-  for (const job of jobs.values()) {
-    const key = job.instanceId || ANON_INSTANCE;
-    const bucket = grouped.get(key);
-    if (bucket) bucket.push(job);
-    else grouped.set(key, [job]);
-  }
-  for (const group of grouped.values()) {
-    const idle = idleOf(group);
-    while (group.length > MAX_JOBS_PER_INSTANCE && idle.length > 0) {
-      const old = idle.shift();
-      if (!old) break;
-      if (old.filePath) await unlink(old.filePath).catch(() => undefined);
-      jobs.delete(old.jobId);
-      const idx = group.indexOf(old);
-      if (idx >= 0) group.splice(idx, 1);
-    }
-  }
-  if (jobs.size <= MAX_JOBS) {
-    schedulePersist();
-    return;
-  }
-  const idle = idleOf([...jobs.values()]);
-  while (jobs.size > MAX_JOBS && idle.length > 0) {
-    const old = idle.shift();
-    if (!old) break;
+  const drop = selectJobsToEvict(jobs.values(), jobLimitsFromEnv(), Date.now());
+  for (const jobId of drop) {
+    const old = jobs.get(jobId);
+    if (!old) continue;
     if (old.filePath) await unlink(old.filePath).catch(() => undefined);
-    jobs.delete(old.jobId);
+    jobs.delete(jobId);
   }
   schedulePersist();
 }
